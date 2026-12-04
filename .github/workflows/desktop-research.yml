@@ -1,0 +1,47 @@
+name: Desktop feasibility POC
+on:
+  push:
+    branches: ['research/04-00-desktop-feasibility']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  electron:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage shared frontend and fixture
+        run: |
+          python research/desktop/prepare.py
+          python research/desktop/fixtures.py "$env:RUNNER_TEMP/lisbook-fixture" --count 10000
+      - name: Install experimental Electron dependency
+        working-directory: research/desktop/electron
+        run: npm install --no-fund --no-audit
+      - name: Syntax check
+        working-directory: research/desktop/electron
+        run: node --check main.cjs
+      - name: Record runtime and distribution bytes (not installer size)
+        working-directory: research/desktop/electron
+        run: |
+          node --version
+          npm list electron
+          (Get-ChildItem node_modules/electron/dist -Recurse -File | Measure-Object Length -Sum).Sum
+  tauri:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage shared frontend
+        run: python research/desktop/prepare.py
+      - name: Build experimental Tauri release binary
+        working-directory: research/desktop/tauri/src-tauri
+        run: |
+          rustc --version
+          cargo --version
+          cargo build --release
+          (Get-Item target/release/lisbook-tauri-poc.exe).Length

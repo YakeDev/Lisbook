@@ -7,3 +7,6 @@ node_modules/
 .venv/
 __pycache__/
 review-screenshots/
+research/desktop/frontend/
+research/desktop/tauri/src-tauri/icons/
+research/desktop/tauri/src-tauri/target/
