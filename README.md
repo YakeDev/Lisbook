@@ -35,3 +35,6 @@ See [SECURITY.md](SECURITY.md), [MEDIA_RIGHTS.md](MEDIA_RIGHTS.md), [DEPENDENCY_
 
 ### Audio engine (Phase 3)
 Local queue editing, optional local resume, playback speed, bounded seek, sleep timer, panel-focused J/K/L shortcuts and supported system media controls. No file bytes are saved or uploaded. Re-select files to resume. Timers and background media depend on browser/OS behavior.
+
+### Smart Library (Phase 4)
+My library stores explicitly imported audio file copies and book metadata in browser IndexedDB. Search by title, author or collection, mark favorites, remove local copies and reopen in the player. A 500 MB per-book cap applies; quota and eviction vary. Keep original files. Temporary playback and progress settings remain separate. PDF/EPUB, notes and statistics are not implemented in this slice.
