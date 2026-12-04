@@ -1,0 +1,4 @@
+tauri/native-poc/target/
+android/.gradle/
+android/app/build/
+android/local.properties

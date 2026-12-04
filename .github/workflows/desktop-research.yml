@@ -1,0 +1,139 @@
+name: Desktop feasibility POC
+on:
+  push:
+    branches: ['research/04-00-desktop-feasibility']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  electron:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage shared frontend and fixture
+        run: |
+          python research/desktop/prepare.py
+          python research/desktop/fixtures.py "$env:RUNNER_TEMP/lisbook-fixture" --count 10000
+      - name: Install experimental Electron dependency
+        working-directory: research/desktop/electron
+        run: npm install --no-fund --no-audit
+      - name: Native Node storage contract (POC 02–06)
+        run: python research/desktop/storage_contract.py -- node research/desktop/electron/storage-poc.cjs
+      - name: Syntax check
+        working-directory: research/desktop/electron
+        run: node --check main.cjs
+      - name: Record runtime and distribution bytes (not installer size)
+        working-directory: research/desktop/electron
+        run: |
+          node --version
+          npm list electron
+          (Get-ChildItem node_modules/electron/dist -Recurse -File | Measure-Object Length -Sum).Sum
+  tauri:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage shared frontend
+        run: python research/desktop/prepare.py
+      - name: Build experimental Tauri release binary
+        working-directory: research/desktop/tauri/src-tauri
+        run: |
+          rustc --version
+          cargo --version
+          cargo build --release
+          (Get-Item target/release/lisbook-tauri-poc.exe).Length
+      - name: Build native Rust storage candidate
+        working-directory: research/desktop/tauri/native-poc
+        run: cargo build --release
+      - name: Native Rust storage contract (POC 02–06)
+        run: python research/desktop/storage_contract.py -- research/desktop/tauri/native-poc/target/release/lisbook-native-poc.exe
+
+  browser-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install browser test dependency
+        run: python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-test.txt
+      - name: Install Chromium
+        run: .venv/bin/python -m playwright install --with-deps chromium
+      - name: Permission and migration contracts
+        run: |
+          .venv/bin/python research/desktop/browser/test_browser.py
+          python3 research/desktop/backup_restore.py
+      - name: Actual large WAV metadata and seek
+        run: .venv/bin/python research/desktop/browser/test_large_media.py
+  android-saf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Compile Android SAF research APK
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          gradle -p research/desktop/android --no-daemon assembleDebug
+      - name: Store research APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-android-saf-research
+          path: research/desktop/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  comparative-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare identical frontend
+        run: python research/desktop/prepare.py
+      - name: Install Electron and check runtime
+        working-directory: research/desktop/electron
+        run: |
+          npm install --no-fund --no-audit
+          if (!(Test-Path node_modules/electron/dist/electron.exe)) { node node_modules/electron/install.js }
+          if (!(Test-Path node_modules/electron/dist/electron.exe)) { throw 'Missing Electron runtime' }
+      - name: Build Rust candidate
+        run: cargo build --release --manifest-path research/desktop/tauri/native-poc/Cargo.toml
+      - name: Same-runner alternating scan benchmark
+        run: python research/desktop/benchmark.py --node research/desktop/electron/storage-poc.cjs --rust research/desktop/tauri/native-poc/target/release/lisbook-native-poc.exe --output benchmark.json
+      - name: Save benchmark
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-comparative-benchmark
+          path: benchmark.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build Tauri shell
+        run: cargo build --release --manifest-path research/desktop/tauri/src-tauri/Cargo.toml
+      - name: Assemble test-only portable applications
+        run: python research/desktop/portable.py portable-research
+      - name: Save portable applications
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-windows-portable-research
+          path: portable-research/
+          if-no-files-found: error
+          retention-days: 14
