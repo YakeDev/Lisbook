@@ -35,7 +35,7 @@ function scan(p){
       }catch{errors.push(rel);}
     }
   }
-  items.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+  items.sort((a,b)=>a.path.localeCompare(b.path,"en",{numeric:true}) || (a.path<b.path?-1:a.path>b.path?1:0));
   return {items,errors:errors.sort()};
 }
 function diff(old,next){

@@ -9,9 +9,9 @@
   }
   async function choose(){requirePicker();const handle=await window.showDirectoryPicker({mode:"read"});await permission(handle,"read");return handle;}
   async function list(handle,limit=10000){
-    await permission(handle,"read");const stack=[{handle,path:""}],items=[];
+    await permission(handle,"read");const stack=[{handle,path:""}],items=[];let visited=0;
     while(stack.length){const node=stack.pop();for await(const [name,child] of node.handle.entries()){
-      if(items.length>=limit)throw new Error("Scan limit reached");
+      if(++visited>limit)throw new Error("Scan limit reached");
       const path=node.path+name;
       if(child.kind==="directory")stack.push({handle:child,path:path+"/"});
       else if(child.kind==="file"){items.push(path);}

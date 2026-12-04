@@ -37,7 +37,8 @@ def contract(command,count):
         start=time.perf_counter();snapshot=invoke(command,"scan",root);elapsed=time.perf_counter()-start
         assert len(snapshot["items"])==count and not snapshot["errors"],snapshot["errors"]
         paths=[x["path"] for x in snapshot["items"]]
-        first=sorted((x for x in paths if x.startswith("Audiobooks/Book 1/")),key=natural)
+        first=[x for x in paths if x.startswith("Audiobooks/Book 1/")]
+        assert first==sorted(first,key=natural)
         assert first[0].endswith("Chapter 1.mp3") and first[1].endswith("Chapter 2.mp3")
         # Watcher must reconcile actual added, changed, removed files even if notifications are lost.
         proc=subprocess.Popen([*command,"watch",str(root),"1600"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)

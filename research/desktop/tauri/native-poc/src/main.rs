@@ -27,6 +27,19 @@ fn init(p:&Path)->Result<Value>{
     for name in DIRS {let dest=base.join(name);match fs::create_dir(&dest){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.into())}inside(&base,name)?;}
     Ok(json!({"folders":DIRS}))
 }
+fn natural(a:&str,b:&str)->std::cmp::Ordering{
+    use std::cmp::Ordering;
+    let (a,b)=(a.as_bytes(),b.as_bytes());let (mut i,mut j)=(0,0);
+    while i<a.len()&&j<b.len(){
+        if a[i].is_ascii_digit()&&b[j].is_ascii_digit(){
+            let (mut x,mut y)=(i,j);
+            while i<a.len()&&a[i].is_ascii_digit(){i+=1;}while j<b.len()&&b[j].is_ascii_digit(){j+=1;}
+            while x+1<i&&a[x]==b'0'{x+=1;}while y+1<j&&b[y]==b'0'{y+=1;}
+            let o=(i-x).cmp(&(j-y)).then_with(||a[x..i].cmp(&b[y..j]));if o!=Ordering::Equal{return o;}
+        }else{let o=a[i].to_ascii_lowercase().cmp(&b[j].to_ascii_lowercase());if o!=Ordering::Equal{return o;}i+=1;j+=1;}
+    }
+    (a.len()-i).cmp(&(b.len()-j)).then_with(||a.cmp(b))
+}
 fn scan(p:&Path)->Result<Snapshot>{
     let base=root(p)?;let mut stack=vec![base.clone()];let mut items=vec![];let mut errors=vec![];
     while let Some(dir)=stack.pop(){
@@ -46,7 +59,7 @@ fn scan(p:&Path)->Result<Snapshot>{
             }
         }
     }
-    items.sort_by(|a,b|a.path.cmp(&b.path));errors.sort();Ok(Snapshot{items,errors})
+    items.sort_by(|a,b|natural(&a.path,&b.path));errors.sort();Ok(Snapshot{items,errors})
 }
 fn diff(a:&Snapshot,b:&Snapshot)->Value{
     let old:BTreeMap<_,_>=a.items.iter().map(|i|(&i.path,i)).collect();let new:BTreeMap<_,_>=b.items.iter().map(|i|(&i.path,i)).collect();

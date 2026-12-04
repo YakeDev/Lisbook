@@ -20,6 +20,8 @@ jobs:
       - name: Install experimental Electron dependency
         working-directory: research/desktop/electron
         run: npm install --no-fund --no-audit
+      - name: Native Node storage contract (POC 02–06)
+        run: python research/desktop/storage_contract.py -- node research/desktop/electron/storage-poc.cjs
       - name: Syntax check
         working-directory: research/desktop/electron
         run: node --check main.cjs
@@ -45,3 +47,50 @@ jobs:
           cargo --version
           cargo build --release
           (Get-Item target/release/lisbook-tauri-poc.exe).Length
+      - name: Build native Rust storage candidate
+        working-directory: research/desktop/tauri/native-poc
+        run: cargo build --release
+      - name: Native Rust storage contract (POC 02–06)
+        run: python research/desktop/storage_contract.py -- research/desktop/tauri/native-poc/target/release/lisbook-native-poc.exe
+
+  browser-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install browser test dependency
+        run: python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-test.txt
+      - name: Install Chromium
+        run: .venv/bin/python -m playwright install --with-deps chromium
+      - name: Permission and migration contracts
+        run: |
+          .venv/bin/python research/desktop/browser/test_browser.py
+          python3 research/desktop/backup_restore.py
+      - name: Actual large WAV metadata and seek
+        run: .venv/bin/python research/desktop/browser/test_large_media.py
+  android-saf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile Android SAF research APK
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          mkdir -p "$RUNNER_TEMP/gradle-bootstrap"
+          printf "rootProject.name = 'bootstrap'\n" > "$RUNNER_TEMP/gradle-bootstrap/settings.gradle"
+          gradle -p "$RUNNER_TEMP/gradle-bootstrap" wrapper --gradle-version 8.9 --distribution-type bin
+          "$RUNNER_TEMP/gradle-bootstrap/gradlew" -p research/desktop/android assembleDebug
+      - name: Store research APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-android-saf-research
+          path: research/desktop/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
