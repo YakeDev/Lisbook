@@ -99,3 +99,41 @@ jobs:
           path: research/desktop/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+  comparative-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare identical frontend
+        run: python research/desktop/prepare.py
+      - name: Install Electron and check runtime
+        working-directory: research/desktop/electron
+        run: |
+          npm install --no-fund --no-audit
+          if (!(Test-Path node_modules/electron/dist/electron.exe)) { node node_modules/electron/install.js }
+          if (!(Test-Path node_modules/electron/dist/electron.exe)) { throw 'Missing Electron runtime' }
+      - name: Build Rust candidate
+        run: cargo build --release --manifest-path research/desktop/tauri/native-poc/Cargo.toml
+      - name: Same-runner alternating scan benchmark
+        run: python research/desktop/benchmark.py --node research/desktop/electron/storage-poc.cjs --rust research/desktop/tauri/native-poc/target/release/lisbook-native-poc.exe --output benchmark.json
+      - name: Save benchmark
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-comparative-benchmark
+          path: benchmark.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build Tauri shell
+        run: cargo build --release --manifest-path research/desktop/tauri/src-tauri/Cargo.toml
+      - name: Assemble test-only portable applications
+        run: python research/desktop/portable.py portable-research
+      - name: Save portable applications
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-windows-portable-research
+          path: portable-research/
+          if-no-files-found: error
+          retention-days: 14

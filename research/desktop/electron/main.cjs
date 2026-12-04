@@ -2,7 +2,8 @@
 const {app,BrowserWindow,protocol,net,session}=require("electron");
 const path=require("node:path");
 const {pathToFileURL}=require("node:url");
-const root=path.resolve(__dirname,"../frontend");
+const fs=require("node:fs");
+const root=fs.existsSync(path.join(__dirname,"frontend"))?path.join(__dirname,"frontend"):path.resolve(__dirname,"../frontend");
 const allowed=new Set(["index.html","explore.html","player.html","about.html","faq.html","contact.html","profile.html","scan.html","gd.html","pbd.html","fs.html","adventures.html","rdpd.html","pages/login.html","pages/signup.html","data/books.json","phase1.css","explore.js","player.js"]);
 protocol.registerSchemesAsPrivileged([{scheme:"lisbook",privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 function internal(url){try{const u=new URL(url);return u.protocol==="lisbook:"&&u.host==="bundle";}catch{return false;}}

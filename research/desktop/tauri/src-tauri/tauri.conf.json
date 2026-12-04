@@ -6,13 +6,7 @@
     "frontendDist": "../../frontend"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Lisbook — Tauri POC",
-        "width": 1280,
-        "height": 800
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
       "capabilities": []
