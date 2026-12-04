@@ -67,6 +67,10 @@ try:
                     page.keyboard.press("Tab")
                     expect(page.locator(".skip-link")).to_be_focused()
                     assert page.locator(".skip-link").evaluate("(e) => getComputedStyle(e).outlineStyle") != "none"
+            page.goto(base + "/workspace.html")
+            expect(page.locator("#web-mode")).to_be_visible()
+            expect(page.locator("#native-mode")).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.goto(base + "/explore.html")
             expect(page.locator("#book-container article")).to_have_count(11)
             expect(page.locator("#book-container article").filter(has_text="1984").locator(".book-motif")).to_have_text("1984")
@@ -92,6 +96,38 @@ try:
             expect(page.locator("#book-container h2")).to_have_text("<img src=x onerror=alert(1)>")
             assert page.locator("#book-container img, #book-container script").count() == 0
             page.unroute("**/data/books.json")
+            page.goto(base + "/library.html")
+            expect(page.locator("#library-count")).to_have_text("0 of 0 books")
+            expect(page.locator("#add-book")).to_be_disabled()
+            page.locator("#book-title").fill("Test audiobook")
+            page.locator("#book-author").fill("Test author")
+            page.locator("#book-collection").fill("Science")
+            page.locator("#book-files").set_input_files({"name":"library.wav","mimeType":"audio/wav","buffer":wav()})
+            page.locator("#add-book").click()
+            expect(page.locator("#library-books article")).to_have_count(1)
+            page.reload()
+            expect(page.locator("#library-books article")).to_have_count(1)
+            page.get_by_role("button", name="☆ Favorite").click()
+            expect(page.get_by_role("button", name="★ Favorite")).to_have_attribute("aria-pressed","true")
+            page.locator("#library-filter").select_option("favorites")
+            expect(page.locator("#library-books article")).to_have_count(1)
+            page.locator("#library-search").fill("not found")
+            expect(page.locator("#library-empty")).to_be_visible()
+            page.locator("#library-search").fill("Science")
+            expect(page.locator("#library-books article")).to_have_count(1)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            capture("library")
+            page.get_by_role("link",name="Open player ↗").click()
+            expect(page.locator("#player-status")).to_have_text("library.wav")
+            wait_until(lambda: page.locator("audio").evaluate("(a) => a.readyState >= 1"))
+            assert page.locator("audio").evaluate("(a) => a.duration") == 2
+            page.goto(base + "/library.html")
+            expect(page.locator("#library-books article")).to_have_count(1)
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button",name="Delete").click()
+            expect(page.locator("#library-books article")).to_have_count(0)
+            page.reload()
+            expect(page.locator("#library-count")).to_have_text("0 of 0 books")
             page.goto(base + "/player.html")
             if width <= 820:
                 assert page.locator("#files").bounding_box()["y"] < page.locator("#audio").bounding_box()["y"]
@@ -192,6 +228,52 @@ try:
             assert not external, external
             print(f"Browser scenarios passed: {width}x{height}")
             context.close()
+        # Opt-in shell cache: separate context with service workers permitted.
+        offline_context=browser.new_context()
+        offline_page=offline_context.new_page()
+        offline_page.goto(base+"/workspace.html")
+        offline_page.locator("#offline-enable").click()
+        expect(offline_page.locator("#offline-status")).to_contain_text("Offline application cache ready", timeout=35000)
+        offline_context.set_offline(True)
+        assert offline_page.goto(base+"/player.html").ok
+        expect(offline_page.locator("#files")).to_be_visible()
+        assert offline_page.goto(base+"/explore.html").ok
+        expect(offline_page.locator("#book-container article")).to_have_count(11)
+        offline_context.set_offline(False)
+        offline_page.goto(base+"/workspace.html")
+        offline_page.locator("#offline-disable").click()
+        expect(offline_page.locator("#offline-status")).to_contain_text("cache removed")
+        offline_context.close()
+        # Exercise workspace UI with mocked native boundary, not a native integration test.
+        mocked=browser.new_context(viewport={"width":360,"height":800})
+        mocked.add_init_script("""(() => {
+          const data=[{id:7,root_id:1,relative:'Audiobooks/Chapter 2.wav',kind:'audio',bytes:16000,available:true,favorite:false,collection:'',note:'',position:0},{id:8,root_id:1,relative:'Audiobooks/Chapter 10.wav',kind:'audio',bytes:16000,available:true,favorite:false,collection:'',note:'',position:0}];
+          let roots=[];
+          window.__TAURI__={core:{convertFileSrc:()=>'',invoke:async(cmd,args={})=>{
+            if(cmd==='library_roots')return roots;
+            if(cmd==='library_items')return roots.length?data:[];
+            if(cmd==='choose_root'){roots=[{id:1,path:'Test library',mode:args.mode,online:true}];return 1;}
+            if(cmd==='library_scan')return data.length;
+            if(cmd==='save_annotation'){Object.assign(data.find(x=>x.id===args.id),args);return null;}
+            throw Error('Unexpected command '+cmd);
+          }}};
+        })()""")
+        mp=mocked.new_page()
+        mp.goto(base+"/workspace.html")
+        expect(mp.locator("#native-mode")).to_be_visible()
+        mp.locator("#managed").click()
+        expect(mp.locator("#workspace-count")).to_contain_text("2 files")
+        expect(mp.locator(".workspace-item h3").first).to_have_text("Audiobooks/Chapter 2.wav")
+        mp.get_by_role("button",name="☆ Edit metadata").first.click()
+        mp.locator("#edit-favorite").check()
+        mp.locator("#edit-collection").fill("Science")
+        mp.locator("#edit-note").fill("Personal note")
+        mp.locator("#save-note").click()
+        expect(mp.locator("#workspace-status")).to_have_text("Metadata saved.")
+        mp.locator("#workspace-filter").select_option("favorites")
+        expect(mp.locator(".workspace-item")).to_have_count(1)
+        assert mp.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        mocked.close()
         browser.close()
 finally:
     server.shutdown()
