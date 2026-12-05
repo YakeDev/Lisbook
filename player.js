@@ -5,7 +5,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const rewind = byId("rewind"), forward = byId("forward"), time = byId("playback-time"), state = byId("playback-state");
   const up = byId("queue-up"), down = byId("queue-down"), remove = byId("queue-remove"), clear = byId("queue-clear"), count = byId("queue-count"), notice = byId("resume-status"), remember = byId("remember-position"), forget = byId("forget-progress");
   const storageKey = "lisbook.audio.progress.v1", allowedSpeeds = [0.75, 1, 1.25, 1.5, 2];
-  let playlist = [], index = -1, url = null, generation = 0, restorePending = false, lastWrite = 0;
+  const toggle=byId("player-toggle"),visualQueue=byId("premium-queue");let playlist = [], index = -1, url = null, generation = 0, restorePending = false, lastWrite = 0;
   let storageAvailable = true;
   let metadataController = null, deadline = 0, timer = null;
   const sleepMinutes = byId("sleep-minutes"), sleepStart = byId("sleep-start"), sleepCancel = byId("sleep-cancel"), sleepStatus = byId("sleep-status"), countdown = byId("sleep-countdown"), mediaToggle = byId("media-controls");
@@ -92,22 +92,24 @@ document.addEventListener("DOMContentLoaded", () => {
     const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, s = String(n % 60).padStart(2,"0");
     return h ? h + ":" + String(m).padStart(2,"0") + ":" + s : m + ":" + s;
   }
+  const progressSlider=byId("player-seek");progressSlider.addEventListener("input",()=>{if(Number.isFinite(audio.duration)&&audio.duration>0)audio.currentTime=Number(progressSlider.value)/1000*audio.duration;});
   function refreshTime() {
     const available = !!url && Number.isFinite(audio.duration) && audio.duration > 0 && !audio.error;
-    rewind.disabled = forward.disabled = !available;
+    rewind.disabled = forward.disabled = !available;progressSlider.disabled=!available;if(!progressSlider.matches(":active"))progressSlider.value=available?String(Math.round(1000*audio.currentTime/audio.duration)):"0";
     time.textContent = formatTime(available ? audio.currentTime : 0) + " / " + formatTime(available ? audio.duration : 0);
   }
   function seekBy(delta) {
     if (!url || audio.error || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
     audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + delta)); refreshTime();
   }
-  function setState(value) { if (state.textContent !== value) state.textContent = value; }
+  function setState(value) { if (state.textContent !== value) state.textContent = value;toggle.disabled=!url||!!audio.error;if(toggle.dataset.icon!==(audio.paused?"play":"pause"))window.LisbookIcons.set(toggle,audio.paused?"play":"pause",audio.paused?"Écouter":"Pause"); }
+  toggle.addEventListener("click",()=>{if(audio.paused)playCurrent();else audio.pause();});
   function refreshQueue() {
     tracks.replaceChildren();
     playlist.forEach((f,i) => {
       const option = document.createElement("option"); option.value = String(i); option.textContent = (i + 1) + ". " + f.name; tracks.append(option);
     });
-    tracks.disabled = !playlist.length; tracks.value = String(index);
+    tracks.disabled = !playlist.length; tracks.value = String(index);visualQueue.replaceChildren();playlist.forEach((f,i)=>{const li=document.createElement("li"),b=document.createElement("button");b.type="button";b.className="queue-track";b.textContent=(i+1)+". "+f.name;b.setAttribute("aria-current",i===index?"true":"false");b.addEventListener("click",()=>select(i,!audio.paused));li.append(b);visualQueue.append(li);});
     previous.disabled = up.disabled = index <= 0;
     next.disabled = down.disabled = index < 0 || index >= playlist.length - 1;
     remove.disabled = index < 0; clear.disabled = !playlist.length;
@@ -129,7 +131,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const file = playlist[i], entry = remember.checked ? saved(file) : null;
     const selectedGeneration = generation;
     restorePending = true; url = URL.createObjectURL(file); audio.src = url;
-    setState("Loading"); audio.playbackRate = Number(speed.value); status.textContent = file.name;
+    setState("Loading"); audio.playbackRate = Number(speed.value); status.textContent = file.name;byId("player-chapter-position").textContent="Chapitre "+(i+1)+" / "+playlist.length;
     notice.textContent = storageAvailable ? "" : "Browser storage unavailable. Playback still works.";
     if (entry && entry.position > 0) notice.textContent = "Saved position found.";
     // Metadata handler restores only the currently selected file.
@@ -173,7 +175,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   clear.addEventListener("click", () => clearQueue("No audio selected."));
   tracks.addEventListener("change", () => select(Number(tracks.value)));
-  previous.addEventListener("click", () => select(index-1)); next.addEventListener("click", () => select(index+1));
+  previous.addEventListener("click", () => select(index-1,!audio.paused)); next.addEventListener("click", () => select(index+1,!audio.paused));
   rewind.addEventListener("click", () => seekBy(-15)); forward.addEventListener("click", () => seekBy(30));
   speed.addEventListener("change", () => {
     audio.playbackRate = Number(speed.value);
@@ -210,9 +212,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if(!book || !Array.isArray(book.files) || !book.files.length){libraryStatus.textContent="Saved book not found. Choose files or return to My library.";return;}
       playlist=book.files.filter(f=>f instanceof Blob && typeof f.name==="string" && window.LisbookLibrary.validAudio(f)); index=-1;refreshQueue();
       if(!playlist.length){libraryStatus.textContent="No playable chapters in this saved book.";return;}
-      let start=0,latest=-1;
+      let start=0,latest=-1;const requested=Number(new URLSearchParams(location.search).get("chapter"));
       if(remember.checked) playlist.forEach((file,i)=>{const e=saved(file);if(e&&e.updated>latest){latest=e.updated;start=i;}});
-      libraryStatus.textContent="Opened from My library: "+book.title; select(start);
+      if(requested>0&&Array.isArray(book.chapterNumbers)){const chapterIndex=book.chapterNumbers.indexOf(requested);if(chapterIndex>=0){const wanted=book.files[chapterIndex],found=playlist.indexOf(wanted);if(found>=0)start=found;}}byId("now-playing").textContent=book.title;window.LisbookLibrary.localCover(byId("player-cover"),book);libraryStatus.textContent="Opened from My library: "+book.title; select(start);
     }).catch(()=>{libraryStatus.textContent="Unable to open saved book. Temporary playback remains available.";});
   }
 });

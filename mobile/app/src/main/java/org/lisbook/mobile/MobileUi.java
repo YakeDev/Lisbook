@@ -15,10 +15,17 @@ import java.util.function.Consumer;
 final class MobileUi {
     static final int BG=0xff080f0b,SURFACE=0xff111c14,ELEVATED=0xff18231b,INK=0xfff3f5ee,MUTED=0xffb2beb5,ACCENT=0xff91df36,SOFT=0xff1b3318,LINE=0xff29382c,DARK=0xff10200c;
     private final Context c;
+    private LinearLayout mountedRoot,mountedBody;
+    static boolean railFor(int width,int height){return width>=720&&height>=400&&width>height;}
+    boolean rail(){android.content.res.Configuration cfg=c.getResources().getConfiguration();return mountedRoot!=null&&railFor(cfg.screenWidthDp,cfg.screenHeightDp);}
+    void mountShell(android.app.Activity activity,LinearLayout body){mountedBody=body;mountedRoot=row();mountedRoot.setGravity(Gravity.TOP);mountedRoot.setBackgroundColor(BG);mountedRoot.addView(body,new LinearLayout.LayoutParams(0,-1,1));activity.setContentView(mountedRoot);}
+    void placeNav(LinearLayout body,LinearLayout previous,LinearLayout next){if(previous!=null&&previous.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)previous.getParent()).removeView(previous);if(rail()&&mountedRoot!=null){mountedRoot.addView(next,0,new LinearLayout.LayoutParams(dp(88),-1));}else body.addView(next,new LinearLayout.LayoutParams(-1,-2));}
     MobileUi(Context context){c=context;}
-    static int contentWidth(int widthDp){return Math.min(widthDp,920);}
-    int contentWidth(){android.content.res.Configuration config=c.getResources().getConfiguration();return contentWidth(Math.min(config.screenWidthDp,Math.round(c.getResources().getDisplayMetrics().widthPixels/c.getResources().getDisplayMetrics().density)));}
-    boolean wide(){return contentWidth()>=840;}
+    static int contentWidth(int widthDp){return Math.min(widthDp,1280);}
+    static int contentLimit(int width,int height){return railFor(width,height)?1280:720;}
+    private int contentLimit(){android.content.res.Configuration cfg=c.getResources().getConfiguration();return contentLimit(cfg.screenWidthDp,cfg.screenHeightDp);}
+    int contentWidth(){android.content.res.Configuration config=c.getResources().getConfiguration();return Math.min(contentLimit(),Math.max(0,Math.min(config.screenWidthDp,Math.round(c.getResources().getDisplayMetrics().widthPixels/c.getResources().getDisplayMetrics().density))-(rail()?88:0)));}
+    boolean wide(){android.content.res.Configuration cfg=c.getResources().getConfiguration();return railFor(cfg.screenWidthDp,cfg.screenHeightDp)&&contentWidth()>=700;}
     static int boundedWidth(int available,int maximum){return Math.max(0,Math.min(available,maximum));}
     void content(ScrollView scroll,LinearLayout body){
         // ScrollView must never receive a fixed-width direct child. Use its actual measure spec.
@@ -26,7 +33,7 @@ final class MobileUi {
             @Override protected void onMeasure(int widthSpec,int heightSpec){
                 int width=MeasureSpec.getSize(widthSpec);
                 FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)body.getLayoutParams();
-                lp.width=MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED?LayoutParams.MATCH_PARENT:boundedWidth(width,dp(920));
+                lp.width=MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED?LayoutParams.MATCH_PARENT:boundedWidth(width,dp(contentLimit()));
                 super.onMeasure(widthSpec,heightSpec);
             }
         };
@@ -61,47 +68,59 @@ final class MobileUi {
         box.setFocusable(true);box.setContentDescription(title+". "+description);box.setOnClickListener(v->click.run());return box;
     }
     LinearLayout nav(String active,Consumer<String> select){
-        LinearLayout bar=row();bar.setBackgroundColor(BG);pad(bar,10,7,10,6);
+        boolean side=rail();LinearLayout bar=side?column():row();bar.setBackgroundColor(SURFACE);pad(bar,side?4:10,side?20:7,side?4:10,6);
         String[] labels={"Home","Library","Discover","Read"},captions={"Accueil","Bibliothèque","Découvrir","Lecture"},icons={"home","library","discover","book"};
         for(int i=0;i<labels.length;i++){
             String label=labels[i];boolean selected=label.equals(active);
             LinearLayout tab=column();tab.setGravity(Gravity.CENTER);pad(tab,3,5,3,4);tab.setMinimumHeight(dp(56));
             FrameLayout holder=new FrameLayout(c);holder.setBackground(ripple(selected?SOFT:BG,18,0));FrameLayout.LayoutParams glyph=new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER);holder.addView(new Icon(c,icons[i],selected?ACCENT:MUTED),glyph);tab.addView(holder,new LinearLayout.LayoutParams(dp(54),dp(32)));
-            TextView caption=text(captions[i],11,selected?ACCENT:MUTED,selected);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);cp.topMargin=dp(3);tab.addView(caption,cp);tab.setContentDescription(label+(selected?", selected":""));tab.setSelected(selected);tab.setFocusable(true);tab.setOnClickListener(v->select.accept(label));bar.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
+            TextView caption=text(captions[i],11,selected?ACCENT:MUTED,selected);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);cp.topMargin=dp(3);tab.addView(caption,cp);tab.setContentDescription(label+(selected?", selected":""));tab.setSelected(selected);tab.setFocusable(true);tab.setOnClickListener(v->select.accept(label));if(side){tab.setMinimumHeight(dp(72));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);bar.addView(tab,lp);}else bar.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
         }
         return bar;
     }
+    /** Lisbook-owned dropdown: no Spinner popup or platform AlertDialog. */
+    final class Choice extends TextView {
+        private final String title;private final String[] options;private int selected;private Runnable changed;
+        Choice(String title,String[] options){super(c);this.title=title;this.options=options.clone();setTextSize(14);setTextColor(INK);setGravity(Gravity.CENTER_VERTICAL);setMinimumHeight(dp(48));pad(this,12,8,12,8);setBackground(ripple(ELEVATED,12,LINE));setFocusable(true);setMaxLines(1);setEllipsize(TextUtils.TruncateAt.END);refresh();setOnClickListener(v->new LisbookDialog.Builder(c).setTitle(title).setItems(this.options,(d,i)->{selected=i;refresh();if(changed!=null)changed.run();}).setNegativeButton("Fermer",null).show());}
+        private void refresh(){setText(options[selected]+"  ▾");setContentDescription(title+" : "+options[selected]);}
+        int getSelectedItemPosition(){return selected;}
+        void onChange(Runnable action){changed=action;}
+        @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);setAlpha(enabled?1f:.5f);}
+    }
     void systemInsets(View root){
+        if(root==mountedBody&&mountedRoot!=null)root=mountedRoot;
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
         root.requestApplyInsets();
     }
     static String clock(int ms){int s=Math.max(0,ms/1000);return String.format(Locale.ROOT,"%d:%02d",s/60,s%60);}
     final class MiniPlayer extends LinearLayout {
-        final TextView title,subtitle;final ProgressBar progress;final TextView toggle;final Consumer<String> control;
+        final TextView title,subtitle;final ProgressBar progress;final ImageView toggle;final Consumer<String> control;
         MiniPlayer(Consumer<String> action){
             super(c);control=action;setOrientation(VERTICAL);pad(this,12,7,12,5);setVisibility(GONE);
             LinearLayout panel=column();panel.setBackground(shape(ELEVATED,16,LINE));pad(panel,12,10,10,8);addView(panel,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout top=row();top.addView(tileIcon("audio",ACCENT,40));LinearLayout labels=column();pad(labels,10,0,5,0);
             labels.setOnClickListener(v->c.startActivity(new Intent(c,PlayerActivity.class)));labels.setFocusable(true);labels.setContentDescription("Open full audio player");
-            title=text("Now playing",14,INK,true);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
+            title=text("Now playing",14,INK,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
             subtitle=text("",11,MUTED,false);subtitle.setMaxLines(1);add(labels,subtitle,4);top.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            toggle=text("▶",21,DARK,true);toggle.setGravity(Gravity.CENTER);toggle.setBackground(ripple(ACCENT,22,0));toggle.setContentDescription("Play or pause");toggle.setFocusable(true);toggle.setOnClickListener(v->control.accept(AudioService.TOGGLE));top.addView(toggle,new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(top);
+            toggle=new ImageView(c);toggle.setScaleType(ImageView.ScaleType.CENTER_INSIDE);playbackIcon(toggle,false,DARK);toggle.setBackground(ripple(ACCENT,22,0));toggle.setContentDescription("Play or pause");toggle.setFocusable(true);toggle.setOnClickListener(v->control.accept(AudioService.TOGGLE));top.addView(toggle,new LinearLayout.LayoutParams(dp(48),dp(48)));panel.addView(top);
             progress=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));progress.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));progress.setContentDescription("Playback progress");panel.addView(progress,new LinearLayout.LayoutParams(-1,dp(5)));
             
         }
         void update(Intent i){
             String state=i.getStringExtra("state");setVisibility(state==null||state.equals("Stopped")?GONE:VISIBLE);
-            String name=i.getStringExtra("title");title.setText(name==null?"Lisbook":name);int pos=i.getIntExtra("position",0),duration=i.getIntExtra("duration",0);
-            subtitle.setText(state+" · "+clock(pos)+" / "+clock(duration));progress.setProgress(duration>0?(int)Math.min(1000,1000L*pos/duration):0);
-            boolean playing="Playing".equals(state);toggle.setText(playing?"Ⅱ":"▶");toggle.setContentDescription(playing?"Pause":"Play");
+            String name=i.getStringExtra("title");String[] parts=(name==null?"Lisbook":name).split(" · ",2);title.setText(parts[0]);int pos=i.getIntExtra("position",0),duration=i.getIntExtra("duration",0);
+            subtitle.setMaxLines(2);subtitle.setText((parts.length>1?parts[1]+" · ":"")+clock(pos)+" / "+clock(duration));progress.setProgress(duration>0?(int)Math.min(1000,1000L*pos/duration):0);
+            boolean playing="Playing".equals(state);playbackIcon(toggle,playing,DARK);toggle.setContentDescription(playing?"Pause":"Play");
         }
     }
+    static android.graphics.drawable.Drawable lucide(Context c,String name,int color){String resource;switch(name){case "home": resource="lucide_house";break;case "library": resource="lucide_library_big";break;case "audio": resource="lucide_headphones";break;case "book": resource="lucide_book_open";break;case "discover": resource="lucide_compass";break;case "folder": resource="lucide_folder";break;case "pdf": resource="lucide_file_text";break;case "play": resource="lucide_play";break;case "pause": resource="lucide_pause";break;case "download": resource="lucide_download";break;case "heart": resource="lucide_heart";break;case "search": resource="lucide_search";break;case "settings": resource="lucide_settings";break;case "more": resource="lucide_ellipsis_vertical";break;case "previous": resource="lucide_skip_back";break;case "next": resource="lucide_skip_forward";break;case "rewind": resource="lucide_rotate_ccw";break;case "forward": resource="lucide_rotate_cw";break;case "close": resource="lucide_x";break;case "chevron": resource="lucide_chevron_right";break;default:return null;}int id=c.getResources().getIdentifier(resource,"drawable",c.getPackageName());if(id==0)return null;android.graphics.drawable.Drawable d=c.getDrawable(id).mutate();d.setTint(color);return d;}
+    static void playbackIcon(ImageView image,boolean playing,int color){image.setImageDrawable(lucide(image.getContext(),playing?"pause":"play",color));}
     private static final class Icon extends View{
-        final String name;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        Icon(Context c,String name,int color){super(c);this.name=name;p.setColor(color);p.setStrokeWidth(1.8f);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);}
+        final String name;final android.graphics.drawable.Drawable shared;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        Icon(Context c,String name,int color){super(c);this.name=name;shared=lucide(c,name,color);p.setColor(color);p.setStrokeWidth(1.8f);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);}
         void line(Canvas c,float x,float y,float x2,float y2){c.drawLine(x,y,x2,y2,p);}
         void path(Canvas c,float... a){Path q=new Path();q.moveTo(a[0],a[1]);for(int i=2;i<a.length;i+=2)q.lineTo(a[i],a[i+1]);c.drawPath(q,p);}
-        @Override protected void onDraw(Canvas c){super.onDraw(c);c.save();float s=Math.min(getWidth(),getHeight())/24f;c.translate((getWidth()-24*s)/2,(getHeight()-24*s)/2);c.scale(s,s);
+        @Override protected void onDraw(Canvas c){super.onDraw(c);if(shared!=null){int size=Math.min(getWidth(),getHeight());shared.setBounds((getWidth()-size)/2,(getHeight()-size)/2,(getWidth()+size)/2,(getHeight()+size)/2);shared.draw(c);return;}c.save();float s=Math.min(getWidth(),getHeight())/24f;c.translate((getWidth()-24*s)/2,(getHeight()-24*s)/2);c.scale(s,s);
             switch(name){
                 case "brand":c.save();c.rotate(-12,12,12);Path brand=new Path();brand.moveTo(6,3);brand.lineTo(12,3);brand.quadTo(21,3,21,12);brand.lineTo(21,18);brand.quadTo(21,21,18,21);brand.lineTo(6,21);brand.quadTo(3,21,3,18);brand.lineTo(3,6);brand.quadTo(3,3,6,3);brand.close();c.drawPath(brand,p);c.restore();break;
                 case "home":path(c,3,11,12,3,21,11,21,21,15,21,15,14,9,14,9,21,3,21,3,11);break;
@@ -124,6 +143,11 @@ final class MobileUi {
                 case "list":for(int j=5;j<=19;j+=7){c.drawCircle(4,j,1,p);line(c,8,j,21,j);}break;
                 case "speed":c.drawCircle(12,12,9,p);path(c,7,15,12,12,17,7);break;
                 case "moon":{Path m=new Path();m.moveTo(12,3);m.cubicTo(5,3,1,11,5,17);m.cubicTo(9,24,20,21,22,13);m.cubicTo(12,19,7,10,12,3);c.drawPath(m,p);break;}
+                case "previous":line(c,5,4,5,20);path(c,19,4,7,12,19,20,19,4);break;
+                case "next":line(c,19,4,19,20);path(c,5,4,17,12,5,20,5,4);break;
+                case "rewind":c.drawArc(4,4,20,20,-90,-285,false,p);path(c,8,3,4,4,5,9);break;
+                case "forward":c.drawArc(4,4,20,20,-90,285,false,p);path(c,16,3,20,4,19,9);break;
+                case "close":line(c,6,6,18,18);line(c,18,6,6,18);break;
                 case "down":path(c,5,9,12,16,19,9);break;
                 case "chevron":path(c,9,6,15,12,9,18);break;
                 default:c.drawCircle(12,12,7,p);break;
