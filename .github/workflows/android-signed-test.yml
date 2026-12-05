@@ -1,0 +1,120 @@
+name: Android signed test candidate
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact RC version already committed to main
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: lisbook-android-signed-test
+  cancel-in-progress: false
+env:
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_CHANNEL: beta
+jobs:
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 scripts/release_gate.py
+      - name: Require successful exact-commit main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for workflow in desktop.yml web-mobile.yml tuf-native-interop.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq '.workflow_runs | length' | grep -E '^[1-9][0-9]*$'
+          done
+  android:
+    needs: gate
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm ci --prefix desktop --ignore-scripts --omit=optional --no-fund --no-audit
+      - run: node scripts/build_web.cjs
+      - run: mkdir -p mobile/app/src/main/assets/web && cp -r web-dist/. mobile/app/src/main/assets/web/
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Build signed APK
+        env:
+          KEYSTORE_B64: ${{ secrets.LISBOOK_KEYSTORE_BASE64 }}
+          LISBOOK_STORE_PASSWORD: ${{ secrets.LISBOOK_STORE_PASSWORD }}
+          LISBOOK_KEY_ALIAS: ${{ secrets.LISBOOK_KEY_ALIAS }}
+          LISBOOK_KEY_PASSWORD: ${{ secrets.LISBOOK_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE_B64" && test -n "$LISBOOK_STORE_PASSWORD" && test -n "$LISBOOK_KEY_ALIAS" && test -n "$LISBOOK_KEY_PASSWORD"
+          export LISBOOK_KEYSTORE="$RUNNER_TEMP/lisbook-release.keystore"
+          trap 'rm -f "$LISBOOK_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$LISBOOK_KEYSTORE"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          gradle -p mobile --no-daemon assembleRelease
+      - name: Verify identity and signature
+        env:
+          EXPECTED_CERT: ${{ vars.LISBOOK_ANDROID_CERT_SHA256 }}
+        run: |
+          set -eu
+          APK=mobile/app/build/outputs/apk/release/app-release.apk
+          printf '%s' "$EXPECTED_CERT" | grep -Eiq '^[a-f0-9]{64}$'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > cert.txt
+          cat cert.txt
+          grep -iFx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" cert.txt
+          test "$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:' cert.txt)" = 1
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > badging.txt
+          grep -F "package: name='org.lisbook.mobile'" badging.txt
+          grep -F "versionName='$RELEASE_VERSION'" badging.txt
+          grep -F "versionCode='$(sed -nE "s/.*versionCode ([0-9]+);.*/\1/p" mobile/app/build.gradle)'" badging.txt
+          mkdir -p signed
+          cp "$APK" signed/Lisbook-android.apk
+      - name: Inventory Android runtime dependencies
+        run: |
+          gradle -p mobile --no-daemon dependencies --configuration releaseRuntimeClasspath > android-runtime.txt
+          python3 scripts/release_sbom.py android signed/android.sbom.cdx.json --version "$RELEASE_VERSION" --gradle-report android-runtime.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            signed/Lisbook-android.apk
+            signed/android.sbom.cdx.json
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: signed/Lisbook-android.apk
+          sbom-path: signed/android.sbom.cdx.json
+      - name: Record candidate identity (not a release manifest)
+        run: |
+          set -eu
+          (cd signed && sha256sum Lisbook-android.apk android.sbom.cdx.json > SHA256SUMS.txt)
+          printf 'version=%s\ncommit=%s\nchannel=android-signed-test\n' "$RELEASE_VERSION" "$GITHUB_SHA" > signed/BUILD-INFO.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lisbook-android-signed-test-${{ inputs.version }}
+          path: |
+            signed/Lisbook-android.apk
+            signed/android.sbom.cdx.json
+            signed/SHA256SUMS.txt
+            signed/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 14
