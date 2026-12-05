@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          for workflow in desktop.yml web-mobile.yml tuf-native-interop.yml; do
+          for workflow in main.yml desktop.yml web-mobile.yml tuf-native-interop.yml; do
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq '.workflow_runs | length' | grep -E '^[1-9][0-9]*$'
           done
   android:
