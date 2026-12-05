@@ -29,7 +29,7 @@ def wait_until(predicate, timeout=10):
         sleep(0.05)
     raise AssertionError("Timed out waiting for browser media state")
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(ROOT)))
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(ROOT / "web-dist" if (ROOT / "web-dist/index.html").is_file() else ROOT)))
 thread = Thread(target=server.serve_forever, daemon=True)
 thread.start()
 base = f"http://127.0.0.1:{server.server_port}"
@@ -67,6 +67,11 @@ try:
                     page.keyboard.press("Tab")
                     expect(page.locator(".skip-link")).to_be_focused()
                     assert page.locator(".skip-link").evaluate("(e) => getComputedStyle(e).outlineStyle") != "none"
+            if width<=760:
+                page.goto(base+"/index.html")
+                expect(page.locator(".app-nav")).to_be_visible()
+                assert page.locator(".app-nav").evaluate("(e)=>getComputedStyle(e).position")== "fixed"
+                expect(page.get_by_role("link",name="Discover audiobooks")).to_have_attribute("href","online.html")
             page.goto(base + "/workspace.html")
             expect(page.locator("#web-mode")).to_be_visible()
             expect(page.locator("#native-mode")).to_be_hidden()
@@ -98,6 +103,7 @@ try:
             page.unroute("**/data/books.json")
             page.goto(base + "/library.html")
             expect(page.locator("#library-count")).to_have_text("0 of 0 books")
+            page.locator("#toggle-import").click()
             expect(page.locator("#add-book")).to_be_disabled()
             page.locator("#book-title").fill("Test audiobook")
             page.locator("#book-author").fill("Test author")
@@ -206,9 +212,11 @@ try:
             wait_until(lambda: page.locator("audio").evaluate("(a) => a.paused"))
             if page.locator("#media-controls").is_enabled():
                 assert page.evaluate("() => navigator.mediaSession.metadata.title") == "comfort.wav"
+                page.locator(".player-options summary").click()
                 page.locator("#media-controls").uncheck()
                 assert page.evaluate("() => navigator.mediaSession.metadata") is None
             page.clock.install()
+            page.locator(".sleep-panel summary").click()
             page.locator("#sleep-minutes").select_option("5")
             page.locator("#sleep-start").click()
             expect(page.locator("#sleep-status")).to_have_text("Sleep timer active")

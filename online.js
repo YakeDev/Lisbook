@@ -1,0 +1,106 @@
+"use strict";
+document.addEventListener("DOMContentLoaded",()=>{
+  const el=id=>document.getElementById(id),results=el("online-results"),status=el("online-status"),audio=el("online-audio");
+  if(window.__TAURI__?.core||navigator.userAgent.includes("LisbookAndroid/")){status.textContent="Use the native Discover screen on Android, or open Lisbook Web in your browser. The desktop catalogue is not connected yet.";el("online-go").disabled=true;return;}
+  let books=[],offset=0,busy=false,field="title",q="",detail=false,last=0,chapterPage=0,downloadController=null,saved=new Set();
+  const node=(tag,t,cls)=>{const n=document.createElement(tag);n.textContent=t;if(cls)n.className=cls;return n;};
+  const btn=(t,f)=>{const n=node("button",t);n.addEventListener("click",f);return n;};
+  function validated(raw){try{const u=new URL(raw);return u.protocol==="https:"&&!u.port&&!u.username&&!u.password&&!u.hash&&(u.hostname==="archive.org"||u.hostname.endsWith(".archive.org"))&&u.pathname.toLowerCase().endsWith(".mp3")?u.href:null;}catch{return null;}}
+  function control(){el("online-loading").hidden=!busy;results.setAttribute("aria-busy",String(busy));el("online-cancel-download").hidden=!downloadController;el("online-search-panel").hidden=detail;el("online-pager").hidden=detail;el("online-go").disabled=busy;el("online-prev").disabled=busy||detail||offset===0;el("online-next").disabled=busy||detail||books.length!==20;}
+  async function request(params){
+    if(busy)return null;busy=true;control();status.textContent=params.id?"Loading audio chapters…":"Loading audiobooks…";
+    try{const delay=Math.max(0,3500-(Date.now()-last));if(delay)await new Promise(r=>setTimeout(r,delay));last=Date.now();const res=await fetch("api/librivox?"+new URLSearchParams(params),{signal:AbortSignal.timeout(20000)});if(!res.ok)throw Error("Unavailable");const data=await res.json();if(!Array.isArray(data.books))throw Error("Invalid response");return data.books;}catch{status.textContent="Catalogue unavailable. Your local library still works offline.";return null;}finally{busy=false;control();}
+  }
+  function render(){
+    detail=false;results.replaceChildren();const lang=el("online-language").value;
+    const shown=books.filter(b=>!lang||b.language===lang);
+    if(!shown.length)results.append(node("p","No books found. Try another title or author.","online-empty"));
+    for(const b of shown){const card=node("article","","online-book");const cover=node("div",(b.title||"LB").slice(0,2).toUpperCase(),"online-cover");cover.setAttribute("aria-hidden","true");const info=node("div","","online-info");info.append(node("h2",b.title),node("p",b.author||"Unknown author","muted"),node("p",b.language+" · "+b.duration,"micro"),btn("View chapters",()=>open(b)));card.append(cover,info);results.append(card);}
+    status.textContent=shown.length+" results on page "+(offset/20+1)+(shown.length?"":" · Try a different search or page.");control();
+  }
+  async function browse(){const list=await request({field,q,offset:String(offset)});if(list){books=list;render();}}
+  async function open(book){
+    const list=await request({id:book.id});if(!list)return;const full=list[0];if(!full){status.textContent="Book unavailable";return;}
+    detail=true;chapterPage=0;await refreshSaved(full);showChapters(full);}
+  async function refreshSaved(full){
+    try{const book=await window.LisbookLibrary.get("librivox-"+full.id);saved=new Set(book?.chapterNumbers||[]);}catch{saved=new Set();}
+  }
+  async function downloadFile(chapter,signal,onProgress){
+    const url=validated(chapter.url);if(!url)throw Error("Unsupported source");
+    const response=await fetch(url,{credentials:"omit",referrerPolicy:"no-referrer",signal,cache:"no-store"});
+    if(!response.ok||!validated(response.url)||!response.body)throw Error("Audio unavailable");
+    const type=(response.headers.get("content-type")||"").toLowerCase();
+    if(type&&!type.startsWith("audio/")&&!type.startsWith("application/octet-stream"))throw Error("Not an audio file");
+    const total=Number(response.headers.get("content-length")||0),limit=100*1024*1024;
+    if(total>limit)throw Error("Chapter exceeds 100 MiB");
+    const reader=response.body.getReader(),chunks=[];let bytes=0;
+    try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>limit){await reader.cancel();throw Error("Chapter exceeds 100 MiB");}chunks.push(value);onProgress(bytes,total);}}finally{reader.releaseLock();}
+    if(!bytes||(total>0&&bytes!==total))throw Error("Incomplete download");
+    const blob=new Blob(chunks,{type:"audio/mpeg"}),header=new Uint8Array(await blob.slice(0,3).arrayBuffer());
+    if(!(header[0]===73&&header[1]===68&&header[2]===51)&&!(header[0]===255&&(header[1]&224)===224))throw Error("Invalid MP3");
+    return new File([blob],String(chapter.number).padStart(4,"0")+" - "+String(chapter.title||"Chapter").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_").slice(0,140)+".mp3",{type:"audio/mpeg"});
+  }
+  async function enableOffline(){
+    if(!navigator.serviceWorker||!window.isSecureContext)return false;
+    try{
+      await navigator.serviceWorker.register("service-worker.js");
+      const reg=await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(()=>resolve(null),30000))]);
+      if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
+      return !!reg?.active;
+    }catch{return false;}
+  }
+  async function save(full,chapters){
+    if(busy||downloadController)return;
+    if(!confirm(chapters.length===1?"Download this chapter for offline listening?":"Download "+chapters.length+" missing chapters? Up to 500 MB per book. Use Wi-Fi when possible."))return;
+    downloadController=new AbortController();busy=true;control();let done=0,message="";
+    const offlineReady=enableOffline();
+    try{
+      for(const chapter of chapters){
+        if(saved.has(chapter.number))continue;
+        const signal=AbortSignal.any([downloadController.signal,AbortSignal.timeout(180000)]);
+        const file=await downloadFile(chapter,signal,(bytes,total)=>{status.textContent="Downloading "+(done+1)+"/"+chapters.length+" · "+(bytes/1048576).toFixed(1)+" MiB"+(total?" / "+(total/1048576).toFixed(1)+" MiB":"");});
+        if(downloadController.signal.aborted)throw Error("Cancelled");
+        await window.LisbookLibrary.saveChapter(full,chapter.number,file);saved.add(chapter.number);done++;
+      }
+      const ready=await offlineReady;
+      message="Saved "+done+" chapter(s) in My library. "+(ready?"Ready for offline listening.":"Enable the offline application cache in Settings before disconnecting.");
+    }catch(error){
+      message=downloadController.signal.aborted?"Cancelled. Completed chapters are saved.":error?.name==="QuotaExceededError"?"Storage full. Completed chapters are saved.":"Download interrupted or source blocked browser access. "+done+" chapter(s) saved. Use the MP3 source and manual import if needed.";
+    }finally{downloadController=null;busy=false;showChapters(full);status.textContent=message;control();}
+  }
+  async function importChapter(full,chapter,file){
+    if(!file||busy)return;
+    if(file.size===0||file.size>104857600||!window.LisbookLibrary.validAudio(file)){status.textContent="Choose an audio file under 100 MiB.";return;}
+    busy=true;control();try{await window.LisbookLibrary.saveChapter(full,chapter.number,file);saved.add(chapter.number);const ready=await enableOffline();showChapters(full);status.textContent="Chapter saved in My library."+(ready?" Ready for offline listening.":" Enable offline cache in Settings.");}catch(e){status.textContent="Could not save this chapter. Check available storage.";}finally{busy=false;control();}
+  }
+  function showChapters(full){
+    const back=btn("Back to results",()=>{if(!busy){render();window.scrollTo(0,0);}});
+    results.replaceChildren(back,node("h2",full.title),node("p",full.author,"muted"));
+    const sections=(Array.isArray(full.sections)?full.sections:[]).filter(c=>validated(c.url)&&Number.isInteger(c.number)&&c.number>0&&c.number<=1000);
+    if(!sections.length){
+      const notice=node("div","","online-empty");notice.append(node("h3","Audio not available yet"),node("p","This catalogue entry has no playable chapters at the moment. It may be an unfinished recording, or the audio provider may be unavailable."),btn("Retry chapters",()=>open(full)));
+      const official=node("a","Check official LibriVox page","action secondary");official.href="https:"+String.fromCharCode(47,47)+"librivox.org/rss/"+encodeURIComponent(full.id);try{const u=new URL(full.official);if(u.protocol==="https:"&&u.hostname==="librivox.org"&&!u.username&&!u.password&&!u.port)official.href=u.href;}catch{}official.target="_blank";official.rel="noopener noreferrer";notice.append(official);results.append(notice);status.textContent="No playable audio found";control();return;
+    }
+    const missing=sections.filter(c=>!saved.has(c.number));
+    const toolbar=node("div","","actions");const all=btn("Download book ("+missing.length+" remaining)",()=>save(full,missing));all.disabled=!missing.length;toolbar.append(all);const lib=node("a","My library","action secondary");lib.href="library.html";toolbar.append(lib);results.append(toolbar);
+    for(const c of sections.slice(chapterPage*12,(chapterPage+1)*12)){
+      const url=validated(c.url),card=node("article","","online-chapter");card.append(node("h3",c.number+". "+c.title));
+      const actions=node("div","","actions");actions.append(btn("Listen",()=>{el("online-player").hidden=false;el("online-track").textContent=full.title+" · "+c.title;audio.src=url;audio.play().catch(()=>{status.textContent="Press Play or use the MP3 source link.";});}));
+      if(saved.has(c.number)){const link=node("a","Saved · play offline","action secondary");link.href="player.html?book="+encodeURIComponent("librivox-"+full.id);actions.append(link);}else actions.append(btn("Download chapter",()=>save(full,[c])));
+      card.append(actions);
+      const more=node("details","","chapter-source"),summary=node("summary","Source & manual import");more.append(summary);
+      const source=node("a","Open MP3 source","action secondary");source.href=url;source.target="_blank";source.rel="noopener noreferrer";more.append(source);
+      const label=node("label","Import previously downloaded chapter");const input=document.createElement("input");input.type="file";input.accept="audio/*,.mp3,.m4a,.m4b";input.addEventListener("change",()=>importChapter(full,c,input.files[0]));label.append(input);more.append(label);card.append(more);results.append(card);
+    }
+    if(sections.length>12){const pager=node("div","","actions");const prev=btn("Previous chapters",()=>{if(!busy){chapterPage--;showChapters(full);}});prev.disabled=chapterPage===0;const next=btn("More chapters",()=>{if(!busy){chapterPage++;showChapters(full);}});next.disabled=(chapterPage+1)*12>=sections.length;pager.append(prev,next);results.append(pager);}
+    status.textContent=saved.size+" of "+sections.length+" chapters saved";control();window.scrollTo(0,0);
+  }
+  el("online-cancel-download").addEventListener("click",()=>downloadController?.abort());
+  el("online-go").addEventListener("click",()=>{if(busy)return;offset=0;q=el("online-query").value.trim();field=el("online-field").value;browse();});
+  el("online-query").addEventListener("keydown",e=>{if(e.key==="Enter")el("online-go").click();});
+  el("online-language").addEventListener("change",()=>{if(!busy&&!detail&&books.length)render();});
+  el("online-prev").addEventListener("click",()=>{offset=Math.max(0,offset-20);browse();});
+  el("online-next").addEventListener("click",()=>{offset+=20;browse();});
+  if(navigator.onLine)browse();else status.textContent="You are offline. Connect to browse free audiobooks, or open My library.";
+  el("online-close").addEventListener("click",()=>{audio.pause();audio.removeAttribute("src");audio.load();el("online-player").hidden=true;});
+});
