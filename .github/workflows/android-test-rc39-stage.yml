@@ -1,0 +1,97 @@
+name: Verify and stage RC39 Android beta
+on:
+  push:
+    branches: [codex/android-test-rc39-assets]
+permissions: {}
+env:
+  RC39_SHA: 01951092ab20efa2acd4a76797e012a69b4c614b
+  RC39_RUN: 47638614510
+  RC39_RELEASE: 471091174
+  RC39_DIGEST: 37dd65bdcbe767f65ba46c73513a6b89d392688f859c13e395b7e45eb8ee3430
+  RC39_CERT: 851cd17a5e3825aa5fa32d6d537d8e5df4a8c9b64100e796fd538fee389215b9
+  RC38_DIGEST: 4083c9c5487b16bce49800591386fa095a181865fad2c25d0f978b3e766646f0
+  RC39_TAG: android-test-v1.0.0-rc.39
+  RC39_APK: Lisbook-Android-1.0.0-rc.39.apk
+jobs:
+  test-upgrade:
+    if: github.repository == 'YakeDev/Lisbook'
+    permissions:
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Download signed RC38 and RC39
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 45 \
+            https://github.com/YakeDev/Lisbook/releases/download/android-test-v1.0.0-rc.38/Lisbook-Android-1.0.0-rc.38.apk -o RC38.apk
+          gh run download "$RC39_RUN" --repo "$GITHUB_REPOSITORY" --name lisbook-android-signed-candidate --dir candidate
+          cp candidate/apk/release/app-release.apk RC39.apk
+          printf '%s  RC38.apk\n%s  RC39.apk\n' "$RC38_DIGEST" "$RC39_DIGEST" | sha256sum -c
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+      - name: Compare signatures and package identifiers
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for rc in 38 39; do
+            "$tools/apksigner" verify --verbose --print-certs "RC$rc.apk" > "RC$rc-cert.txt"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $RC39_CERT" "RC$rc-cert.txt"
+            test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "RC$rc-cert.txt")" = 1
+            "$tools/aapt" dump badging "RC$rc.apk" > "RC$rc-badging.txt"
+            grep -F "package: name='org.lisbook.mobile' versionCode='$rc' versionName='1.0.0-rc.$rc'" "RC$rc-badging.txt"
+          done
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install RC38 and upgrade to signed RC39
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            set -e
+            adb install RC38.apk
+            adb shell dumpsys package org.lisbook.mobile > installed-RC38.txt
+            grep -F 'versionCode=38 ' installed-RC38.txt
+            grep firstInstallTime installed-RC38.txt > original-install.txt
+            adb install -r RC39.apk
+            adb shell dumpsys package org.lisbook.mobile > installed-RC39.txt
+            grep -F 'versionCode=39 ' installed-RC39.txt
+            grep firstInstallTime installed-RC39.txt > upgraded-install.txt
+            cmp original-install.txt upgraded-install.txt
+            adb shell am start -W -n org.lisbook.mobile/.MainActivity | tee launch.txt
+            grep -F 'Status: ok' launch.txt
+  stage-release:
+    needs: test-upgrade
+    if: github.repository == 'YakeDev/Lisbook'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Stage verified candidate in release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/releases/$RC39_RELEASE" | jq -e \
+            --arg tag "$RC39_TAG" --arg sha "$RC39_SHA" \
+            '.draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and (.assets | length == 0)'
+          gh run view "$RC39_RUN" --repo "$repo" --json conclusion,headSha,headBranch,event,workflowName | jq -e \
+            --arg sha "$RC39_SHA" '.conclusion == "success" and .headSha == $sha and .headBranch == "main" and .event == "workflow_dispatch" and .workflowName == "Signed Android candidate"'
+          gh run download "$RC39_RUN" --repo "$repo" --name lisbook-android-signed-candidate --dir candidate
+          cp candidate/apk/release/app-release.apk "$RC39_APK"
+          printf '%s  %s\n' "$RC39_DIGEST" "$RC39_APK" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release upload "$RC39_TAG" "$RC39_APK" SHA256SUMS.txt --repo "$repo"
