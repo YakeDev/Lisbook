@@ -34,7 +34,8 @@ document.addEventListener("DOMContentLoaded",async()=>{
   const theme=el("reader-theme"),size=el("reader-size");function preferences(){el("reader-text").dataset.theme=theme.value;el("reader-text").dataset.size=size.value;try{localStorage.setItem("lisbook-reader-theme",theme.value);localStorage.setItem("lisbook-reader-size",size.value);}catch{}}try{const t=localStorage.getItem("lisbook-reader-theme"),s=localStorage.getItem("lisbook-reader-size");if(["dark","paper","light"].includes(t))theme.value=t;if(["small","normal","large"].includes(s))size.value=s;}catch{}theme.addEventListener("change",preferences);size.addEventListener("change",preferences);preferences();
   const panel=el("reader-panel"),layout=panel.querySelector(".reader-layout"),notebook=el("reader-notebook"),main=el("main"),noteHome=document.createComment("notebook");
   const topbar=panel.querySelector(".reader-topbar"),annotationBar=panel.querySelector(".active-toolbar"),positionBar=panel.querySelector(".reader-navigation"),footer=panel.querySelector(".reader-bottom");
-  if(android)footer.prepend(positionBar);
+  // Use the native Android reading layout as the reference for every shell.
+  footer.prepend(positionBar);
   notebook.before(noteHome);
   const settings=el("reader-settings"),settingsHome=document.createComment("settings");
   settings.before(settingsHome);
@@ -54,7 +55,7 @@ document.addEventListener("DOMContentLoaded",async()=>{
   const controls=["reader-font","reader-line","reader-width","reader-zoom","reader-flow"];
   for(const key of controls){const c=el(key);try{const v=localStorage.getItem("lisbook-"+key);if([...c.options].some(o=>o.value===v))c.value=v;}catch{}c.addEventListener("change",()=>{try{localStorage.setItem("lisbook-"+key,c.value);}catch{}applyReadingPrefs();if((key==="reader-zoom"||key==="reader-flow")&&pdf&&!busy&&book)render();if(key==="reader-flow"&&!pdf&&book){el("chapter-text").scrollLeft=0;syncHorizontal();}});}
   function applyReadingPrefs(){const t=el("reader-text");t.dataset.font=el("reader-font").value;t.dataset.line=el("reader-line").value;t.dataset.width=el("reader-width").value;t.dataset.flow=el("reader-flow").value;}
-  if(!android&&innerWidth>=600){try{if(localStorage.getItem("lisbook-reader-flow")===null)el("reader-flow").value="pages";if(localStorage.getItem("lisbook-reader-zoom")===null)el("reader-zoom").value="page";}catch{}}if(android){try{if(localStorage.getItem("lisbook-reader-zoom")===null)el("reader-zoom").value="page";if(!localStorage.getItem("lisbook-android-flow-v2")){el("reader-flow").value="pages";localStorage.setItem("lisbook-reader-flow","pages");localStorage.setItem("lisbook-android-flow-v2","1");}}catch{el("reader-flow").value="pages";}}
+  if(!android){try{if(innerWidth>=600&&localStorage.getItem("lisbook-reader-flow")===null)el("reader-flow").value="pages";if(localStorage.getItem("lisbook-reader-zoom")===null)el("reader-zoom").value="page";}catch{}}if(android){try{if(localStorage.getItem("lisbook-reader-zoom")===null)el("reader-zoom").value="page";if(!localStorage.getItem("lisbook-android-flow-v2")){el("reader-flow").value="pages";localStorage.setItem("lisbook-reader-flow","pages");localStorage.setItem("lisbook-android-flow-v2","1");}}catch{el("reader-flow").value="pages";}}
   applyReadingPrefs();
   const buttonState=(key,on)=>el(key).setAttribute("aria-expanded",String(on));
   function horizontal(){return !!book&&!pdf&&el("reader-flow").value==="pages";}
@@ -107,7 +108,6 @@ document.addEventListener("DOMContentLoaded",async()=>{
   function viewOf(page,scale){return page.getViewport({scale,rotation:(page.rotate+pdfRotation)%360});}
   function pdfPageHeight(){
     const chrome=[topbar,annotationBar,footer];
-    if(!android)chrome.push(positionBar);
     return Math.max(140,innerHeight-chrome.reduce((sum,element)=>sum+element.getBoundingClientRect().height,0)-48);
   }
   function spread(){return !!pdf&&el("reader-flow").value==="pages"&&el("reader-stage").clientWidth>=760&&["fit","page"].includes(el("reader-zoom").value)&&index+1<count;}
