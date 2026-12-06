@@ -47,6 +47,12 @@ try:
         page.locator("#reader-file").set_input_files(str(root/"test.pdf"))
         expect(page.locator("#reader-status")).to_contain_text("Page PDF prête",timeout=45000)
         assert page.locator("#reader-canvas").evaluate("(c)=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4!==3&&v<100)")
+        # Android is the visual reference: pagination belongs to the persistent footer on Web too.
+        assert page.locator(".reader-bottom .reader-navigation").count()==1
+        assert page.locator(".reader-bottom").evaluate("(e)=>getComputedStyle(e).position")=="fixed"
+        assert page.locator("#reader-bookmark span").is_hidden()
+        assert page.locator("#reader-bookmark").bounding_box()["height"]>=48
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2")
         page.locator("#reader-pdf-text-toggle").click()
         expect(page.locator("#reader-pdf-text")).to_contain_text("Lisbook PDF smoke")
         page.locator("#reader-pdf-text").evaluate("(e)=>{const r=document.createRange();r.selectNodeContents(e);getSelection().removeAllRanges();getSelection().addRange(r);}")
