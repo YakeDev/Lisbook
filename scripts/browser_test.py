@@ -146,8 +146,20 @@ try:
             page.reload()
             expect(page.locator("#library-count")).to_have_text("0 / 0 éléments")
             page.goto(base + "/player.html")
+            # Current responsive design: playback first on narrow screens,
+            # import / playback / queue side by side on wide screens.
+            for selector in (".import-panel", ".player-panel", ".queue-panel", "#files", "#player-toggle"):
+                expect(page.locator(selector)).to_be_visible()
+            player_box = page.locator(".player-panel").bounding_box()
+            import_box = page.locator(".import-panel").bounding_box()
+            queue_box = page.locator(".queue-panel").bounding_box()
             if width <= 820:
-                assert page.locator("#files").bounding_box()["y"] < page.locator("#player-toggle").bounding_box()["y"]
+                assert player_box["y"] + player_box["height"] <= import_box["y"], (width, player_box, import_box)
+                assert import_box["y"] + import_box["height"] <= queue_box["y"], (width, import_box, queue_box)
+            elif width >= 1100:
+                assert import_box["x"] + import_box["width"] <= player_box["x"], (width, import_box, player_box)
+                assert player_box["x"] + player_box["width"] <= queue_box["x"], (width, player_box, queue_box)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), ("player", width)
             capture("player")
             assert page.locator("nav a[aria-current=page]").count() == 1
             expect(page.locator("#next")).to_be_disabled()
