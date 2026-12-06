@@ -12,6 +12,31 @@ assert all(b["availability"] == "metadata-only" and not b["chapters"] for b in b
 assert not (root / "audio").exists()
 assert not (root / "Images").exists()
 
+# Only exact non-network XML identifiers and the Android virtual origin comparison
+# are exceptions; all other literal HTTP(S) endpoints remain forbidden.
+def network_literals(path, source):
+    if path == Path("web-reader.js"):
+        for identifier in (
+            "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd",
+            "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd",
+            "http://www.w3.org/TR/xhtml1/DTD/xhtml1-frameset.dtd",
+            "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd",
+            "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd",
+        ):
+            source = re.sub(r"(?m)(^ *'<!DOCTYPE (?:html|ncx) PUBLIC \"[^\"\n]+\" )\"" + re.escape(identifier) + r"\"(>'[,]?$)", r'\1"DTD_IDENTIFIER"\2', source)
+        source = source.replace('getAttributeNS("http://www.w3.org/1999/xlink",', 'getAttributeNS("XLINK_NAMESPACE",')
+        source = source.replace('createElementNS("http://www.w3.org/1999/xhtml",', 'createElementNS("XHTML_NAMESPACE",')
+    elif path == Path("lisbook-icons.js"):
+        source = source.replace(r'xmlns=\"http://www.w3.org/2000/svg\"', r'xmlns=\"SVG_NAMESPACE\"')
+    elif path == Path("reader.js"):
+        source = source.replace('location.origin==="https://appassets.androidplatform.net"', 'location.origin==="ANDROID_VIRTUAL_ORIGIN"')
+    return re.findall(r"https?://[^\s\"']+", source)
+
+# Regression: namespace allowance must not permit a network request to the same URL.
+assert network_literals(Path("reader.js"), 'fetch("https://appassets.androidplatform.net")')
+assert network_literals(Path("web-reader.js"), 'fetch("http://www.w3.org/1999/xhtml")')
+assert network_literals(Path("lisbook-icons.js"), 'fetch("http://www.w3.org/2000/svg")')
+
 class Audit(HTMLParser):
     def __init__(self, path):
         super().__init__()
@@ -49,8 +74,9 @@ for p in root.rglob("*"):
     if p.suffix == ".js":
         assert "innerHTML" not in content and "insertAdjacentHTML" not in content, p
         assert "getUserMedia" not in content, p
-        assert not re.search(r"https?://", content), p
+        urls = network_literals(p.relative_to(root), content)
+        assert not urls, (p, urls[:5])
 assert "createObjectURL" in (root / "player.js").read_text()
 assert "fetch(" not in (root / "player.js").read_text()
 assert "frame-ancestors 'none'" in (root / "_headers").read_text()
-print("Phase 1 static checks passed")
+print("Catalogue and static security checks passed")
